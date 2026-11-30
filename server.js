@@ -15,6 +15,12 @@ app.get('/', (_, res) => {
 });
 app.get('/health', (_, r) => r.send('ok'));
 
+// /yourcode also works (easy to type in the address bar): same page, the client reads the code from the path
+app.get(/^\/([A-Za-z0-9_-]{3,40})$/, (_, res) => {
+  const f = [path.join(pub, 'index.html'), path.join(__dirname, 'index.html')].find(fs.existsSync);
+  f ? res.sendFile(f) : res.sendStatus(404);
+});
+
 // ---------- rooms ----------
 const SESS = /^[A-Za-z0-9_-]{3,40}$/;
 const rooms = new Map();
