@@ -5,7 +5,14 @@ const { WebSocketServer } = require('ws');
 
 const app = express();
 const server = http.createServer(app);
-app.use(express.static('public'));
+// works whether index.html sits in a public/ folder or loose next to server.js
+const path = require('path'), fs = require('fs');
+const pub = path.join(__dirname, 'public');
+if (fs.existsSync(pub)) app.use(express.static(pub));
+app.get('/', (_, res) => {
+  const f = [path.join(pub, 'index.html'), path.join(__dirname, 'index.html')].find(fs.existsSync);
+  f ? res.sendFile(f) : res.status(404).send('index.html not found - upload it next to server.js or in a public/ folder');
+});
 app.get('/health', (_, r) => r.send('ok'));
 
 // ---------- rooms ----------
