@@ -1,0 +1,237 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fennec VR</title>
+<style>
+html,body{margin:0;height:100%;background:#87b7e6;font-family:system-ui,sans-serif;overflow:hidden}
+#gate{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0d1b2acc;color:#fff;z-index:5}
+#gate input{font-size:22px;padding:10px 14px;border-radius:10px;border:0;width:260px;text-align:center}
+#gate button{font-size:20px;padding:10px 26px;border-radius:10px;border:0;background:#0d69ac;color:#fff}
+#st{position:fixed;left:8px;top:8px;color:#fff;font-size:13px;text-shadow:0 0 3px #000;z-index:4}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<div id="gate"><h2>Fennec VR</h2>
+<input id="sess" placeholder="session text" autocomplete="off" autocapitalize="off">
+<button id="go">Join</button><div id="msg" style="opacity:.7;font-size:14px"></div></div>
+<div id="st"></div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const K = 0.34;                       // metres per stud
+const $ = id => document.getElementById(id);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#87b7e6');
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8); sun.position.set(-40, 80, 30); scene.add(sun);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.03, 2000);
+const dolly = new THREE.Group(); dolly.add(camera); scene.add(dolly);
+const world = new THREE.Group(); world.scale.setScalar(K); scene.add(world);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// ---------- materials ----------
+const MAT = { Plastic:[.7,0], SmoothPlastic:[.35,0], Neon:[.4,0,1], Glass:[.05,0,0,.35], ForceField:[.5,0,.8,.6], Ice:[.1,0,0,.8],
+  Metal:[.35,.9], CorrodedMetal:[.8,.5], DiamondPlate:[.4,.8], Foil:[.2,1], Marble:[.2,0], Granite:[.6,0], Wood:[.85,0], WoodPlanks:[.85,0],
+  Concrete:[.95,0], Brick:[.9,0], Cobblestone:[1,0], Pebble:[1,0], Slate:[.9,0], Sand:[1,0], Fabric:[1,0], Grass:[1,0], Ground:[1,0],
+  Rock:[1,0], Basalt:[1,0], Asphalt:[.9,0], Mud:[1,0], Snow:[1,0], Salt:[.8,0], Limestone:[.9,0], Pavement:[.9,0], Leather:[.7,0], Rubber:[.9,0], Sandstone:[1,0] };
+function makeMat(x) {
+  const [r, m, e, o] = MAT[x.m] || [.8, 0];
+  const refl = x.r || 0;
+  return new THREE.MeshStandardMaterial({ roughness: Math.max(.05, r - refl * .3), metalness: Math.min(1, m + refl * .5),
+    transparent: !!o, opacity: o || 1, _neon: e || 0 });
+}
+
+// ---------- geometry ----------
+const boxG = new THREE.BoxGeometry(1, 1, 1);
+const ballG = new THREE.SphereGeometry(.5, 20, 14);
+const cylG = new THREE.CylinderGeometry(.5, .5, 1, 24).rotateZ(Math.PI / 2); // Roblox cylinders run along X
+const planeG = new THREE.PlaneGeometry(1, 1);
+const wedgeG = (() => {
+  const A=[-.5,-.5,-.5],B=[.5,-.5,-.5],C=[-.5,-.5,.5],D=[.5,-.5,.5],E=[-.5,.5,.5],F=[.5,.5,.5];
+  const t=[A,C,E, B,F,D, A,B,D, A,D,C, C,D,F, C,F,E, A,E,F, A,F,B].flat();
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(t, 3)); g.computeVertexNormals(); return g;
+})();
+const shapeG = k => k === 1 ? ballG : k === 2 ? cylG : k === 3 ? wedgeG : boxG;
+
+const meshRaw = new Map(), meshNorm = new Map();
+function loadRaw(id) {
+  if (!meshRaw.has(id)) meshRaw.set(id, fetch('/mesh/' + id).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(buf => {
+    const h = new Uint32Array(buf, 0, 2), nv = h[0], ni = h[1], g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, 8, nv * 3), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(buf, 8 + nv * 12, nv * 3), 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(buf, 8 + nv * 24, nv * 2), 2));
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, 8 + nv * 32, ni), 1));
+    return g;
+  }).catch(() => null));
+  return meshRaw.get(id);
+}
+async function loadNorm(id) { // MeshPart: bounding box -> unit cube, scaled later by part Size
+  if (!meshNorm.has(id)) meshNorm.set(id, loadRaw(id).then(r => {
+    if (!r) return null; const g = r.clone(); g.computeBoundingBox();
+    const b = g.boundingBox, c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+    g.translate(-c.x, -c.y, -c.z); g.scale(1 / (s.x || 1), 1 / (s.y || 1), 1 / (s.z || 1)); return g;
+  }));
+  return meshNorm.get(id);
+}
+
+// ---------- textures ----------
+const texes = new Map(), tl = new THREE.TextureLoader();
+function loadTex(id) {
+  if (texes.has(id)) return texes.get(id);
+  let p;
+  if (id === 'face') p = Promise.resolve((() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+    x.fillStyle = '#111'; x.beginPath(); x.ellipse(42, 48, 7, 11, 0, 0, 7); x.ellipse(86, 48, 7, 11, 0, 0, 7); x.fill();
+    x.strokeStyle = '#111'; x.lineWidth = 7; x.lineCap = 'round'; x.beginPath(); x.arc(64, 62, 34, .25 * Math.PI, .75 * Math.PI); x.stroke();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })());
+  else p = new Promise(res => tl.load('/tex/' + id, t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; res(t); }, undefined, () => res(null)));
+  texes.set(id, p); return p;
+}
+const FACE = { Right:[1,0,0], Left:[-1,0,0], Top:[0,1,0], Bottom:[0,-1,0], Back:[0,0,1], Front:[0,0,-1] };
+function decal(f, size, tex, t) {
+  const n = new THREE.Vector3(...(FACE[f] || FACE.Front));
+  const w = n.x ? [size[2], size[1]] : n.y ? [size[0], size[2]] : [size[0], size[1]];
+  const m = new THREE.Mesh(planeG, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 1 - t, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.scale.set(w[0], w[1], 1);
+  m.position.set(n.x * size[0] / 2, n.y * size[1] / 2, n.z * size[2] / 2).addScaledVector(n, .02);
+  m.lookAt(m.position.clone().add(n)); return m;
+}
+
+// ---------- parts ----------
+const parts = new Map();
+function build(p) {
+  const d = p.d, x = d.x || {}, mat = makeMat(x);
+  p.mat = mat; p.mode = 'box';
+  const mesh = new THREE.Mesh(shapeG(d.k), mat); p.mesh = mesh; p.root.add(mesh);
+  let texId = null;
+  if (x.mesh) {
+    p.mode = 'mesh'; texId = x.tex;
+    loadNorm(x.mesh).then(g => { if (g) mesh.geometry = g; });
+  } else if (x.sm) {
+    const s = x.sm; texId = s.tex;
+    if (s.t === 'FileMesh' && s.id) {
+      p.mode = 'raw'; mesh.visible = false;
+      loadRaw(s.id).then(g => { if (g) { mesh.geometry = g; mesh.visible = true; } else { p.mode = 'sbox'; mesh.visible = true; } });
+    } else { p.mode = 'sbox'; mesh.geometry = s.t === 'Sphere' ? ballG : s.t === 'Cylinder' ? cylG : s.t === 'Wedge' ? wedgeG : boxG; }
+  }
+  if (wedgeG === mesh.geometry) mat.side = THREE.DoubleSide;
+  if (texId) loadTex(texId).then(t => { if (t) { mat.map = t; mat.color.set(0xffffff); p.tex = true; mat.needsUpdate = true; } });
+  for (const c of x.dc || []) loadTex(c.id).then(t => { if (t) p.root.add(decal(c.f, d.s, t, c.t || 0)); });
+  mat.userData.base = mat.opacity;
+  p.isNeon = x.m === 'Neon' || x.m === 'ForceField';
+}
+function layout(p) {
+  const d = p.d, c = d.c, s = d.s, sm = (d.x || {}).sm;
+  p.root.matrix.set(c[3],c[4],c[5],c[0], c[6],c[7],c[8],c[1], c[9],c[10],c[11],c[2], 0,0,0,1);
+  p.root.matrixWorldNeedsUpdate = true;
+  const m = p.mesh;
+  if (p.mode === 'raw') { m.scale.set(sm.s[0], sm.s[1], sm.s[2]); m.position.set(sm.o[0], sm.o[1], sm.o[2]); }
+  else if (p.mode === 'sbox') { m.scale.set(s[0]*sm.s[0], s[1]*sm.s[1], s[2]*sm.s[2]); m.position.set(sm.o[0], sm.o[1], sm.o[2]); }
+  else m.scale.set(s[0], s[1], s[2]);
+  if (!p.tex) p.mat.color.set('#' + d.h);
+  if (p.isNeon) p.mat.emissive.set('#' + d.h);
+  const t = d.t || 0;
+  if (t > 0) { p.mat.transparent = true; p.mat.opacity = (p.mat.userData.base ?? 1) * (1 - t); }
+}
+function upsert(u) {
+  let p = parts.get(u.i);
+  if (!p) { p = { d: {}, root: new THREE.Group() }; p.root.matrixAutoUpdate = false; world.add(p.root); parts.set(u.i, p); }
+  Object.assign(p.d, u);
+  if (!p.mesh) build(p);
+  layout(p);
+}
+function drop(id) { const p = parts.get(id); if (p) { world.remove(p.root); p.mat && p.mat.dispose(); parts.delete(id); } }
+function clearAll() { for (const id of [...parts.keys()]) drop(id); }
+
+// ---------- player name tags ----------
+const tags = new Map();
+function tag(name) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d');
+  x.font = 'bold 34px sans-serif'; x.textAlign = 'center'; x.lineWidth = 6; x.strokeStyle = '#000'; x.fillStyle = '#fff';
+  x.strokeText(name, 128, 44); x.fillText(name, 128, 44);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+  s.scale.set(5, 1.25, 1); s.renderOrder = 10; world.add(s); return s;
+}
+function setPlayers(list) {
+  const seen = new Set();
+  for (const p of list) {
+    seen.add(p.n); let s = tags.get(p.n); if (!s) { s = tag(p.n); tags.set(p.n, s); }
+    s.position.set(p.p[0], p.p[1] + 2.2, p.p[2]);
+  }
+  for (const [n, s] of tags) if (!seen.has(n)) { world.remove(s); tags.delete(n); }
+}
+
+// ---------- connection ----------
+let ws = null, hostOn = false;
+const goal = new THREE.Vector3(0, 10, 0), target = new THREE.Vector3(0, 10, 0);
+function status() { $('st').textContent = (ws && ws.readyState === 1 ? (hostOn ? 'connected' : 'waiting for Roblox host…') : 'connecting…') + ' · ' + parts.size + ' parts'; }
+function handle(m) {
+  if (m.t === 'snap') { clearAll(); m.parts.forEach(upsert); setPlayers(m.players || []); hostOn = m.host; }
+  else if (m.t === 'w') { (m.d || []).forEach(drop); (m.u || []).forEach(upsert); hostOn = true; }
+  else if (m.t === 'pl') setPlayers(m.p || []);
+  else if (m.t === 'me') { goal.set(m.p[0], m.p[1], m.p[2]).multiplyScalar(K); hostOn = true; }
+  else if (m.t === 'reset') clearAll();
+  else if (m.t === 'host') hostOn = m.on;
+}
+function connect(s) {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/view?s=' + encodeURIComponent(s));
+  ws.onmessage = e => handle(JSON.parse(e.data));
+  ws.onclose = () => { hostOn = false; setTimeout(() => connect(s), 2000); };
+}
+function join() {
+  const s = $('sess').value.trim();
+  if (!/^[A-Za-z0-9_-]{3,40}$/.test(s)) { $('msg').textContent = '3-40 letters, numbers, - or _'; return; }
+  history.replaceState(0, '', '?s=' + s);
+  $('gate').remove(); connect(s);
+  const b = VRButton.createButton(renderer); document.body.appendChild(b);
+}
+$('go').onclick = join; $('sess').onkeydown = e => e.key === 'Enter' && join();
+const q = new URLSearchParams(location.search).get('s'); if (q) { $('sess').value = q; }
+
+// ---------- controllers ----------
+const hands = {};
+for (let i = 0; i < 2; i++) {
+  const c = renderer.xr.getController(i);
+  c.add(new THREE.Mesh(new THREE.SphereGeometry(.05, 12, 8), new THREE.MeshBasicMaterial({ color: 0xf5cd30 })));
+  c.addEventListener('connected', e => { hands[e.data.handedness] = c; });
+  dolly.add(c);
+}
+
+// ---------- desktop look (spectator) ----------
+let dyaw = 0, dpitch = 0;
+renderer.domElement.addEventListener('pointermove', e => { if (e.buttons) { dyaw -= e.movementX * .005; dpitch = Math.max(-1.4, Math.min(1.4, dpitch - e.movementY * .005)); } });
+
+// ---------- main loop ----------
+let cal = null, lastSend = 0;
+renderer.xr.addEventListener('sessionend', () => { cal = null; dolly.position.set(0, 0, 0); });
+const Y = new THREE.Vector3(0, 1, 0), tmp = new THREE.Vector3(), clock = new THREE.Clock();
+const r3 = v => [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)];
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), .1);
+  target.lerp(goal, 1 - Math.exp(-25 * dt));
+  if (renderer.xr.isPresenting) {
+    if (!cal && camera.position.lengthSq() > .01) cal = camera.position.clone();   // head position when you entered = your "standing" spot
+    dolly.position.copy(target); if (cal) dolly.position.sub(cal);
+    const now = performance.now();
+    if (now - lastSend > 30 && ws && ws.readyState === 1 && hands.left && hands.right) {
+      lastSend = now;
+      tmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
+      const yaw = Math.atan2(-tmp.x, -tmp.z);
+      const rel = h => r3(h.position.clone().sub(camera.position).applyAxisAngle(Y, -yaw));
+      ws.send(JSON.stringify({ t: 'in', y: +yaw.toFixed(3), L: rel(hands.left), R: rel(hands.right) }));
+    }
+  } else {
+    camera.position.copy(target); camera.rotation.set(dpitch, dyaw, 0, 'YXZ');
+  }
+  status();
+  renderer.render(scene, camera);
+});
+</script></body></html>
