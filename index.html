@@ -3,7 +3,8 @@
 <title>Fennec VR</title>
 <style>
 html,body{margin:0;height:100%;background:#87b7e6;font-family:system-ui,sans-serif;overflow:hidden}
-#gate{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0d1b2acc;color:#fff;z-index:5}
+#gate{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0d1b2acf;color:#fff;z-index:1000}
+canvas{position:fixed;inset:0;z-index:0;touch-action:none}
 #gate input{font-size:22px;padding:10px 14px;border-radius:10px;border:0;width:260px;text-align:center}
 #gate button{font-size:20px;padding:10px 26px;border-radius:10px;border:0;background:#0d69ac;color:#fff}
 #st{position:fixed;left:8px;top:8px;color:#fff;font-size:13px;text-shadow:0 0 3px #000;z-index:4}
@@ -11,7 +12,7 @@ html,body{margin:0;height:100%;background:#87b7e6;font-family:system-ui,sans-ser
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head><body>
 <div id="gate"><h2>Fennec VR</h2>
-<input id="sess" placeholder="session text" autocomplete="off" autocapitalize="off">
+<input id="sess" type="text" inputmode="text" maxlength="40" spellcheck="false" placeholder="session text" autocomplete="off" autocapitalize="off" autocorrect="off" style="-webkit-user-select:text;user-select:text;-webkit-appearance:none">
 <button id="go">Join</button><div id="msg" style="opacity:.7;font-size:14px"></div></div>
 <div id="st"></div>
 <script type="module">
@@ -194,7 +195,7 @@ function join() {
   const b = VRButton.createButton(renderer); document.body.appendChild(b);
 }
 $('go').onclick = join; $('sess').onkeydown = e => e.key === 'Enter' && join();
-const q = new URLSearchParams(location.search).get('s'); if (q) { $('sess').value = q; }
+const q = new URLSearchParams(location.search).get('s'); if (q) { $('sess').value = q; join(); } // open /?s=yourcode to skip typing
 
 // ---------- controllers ----------
 const hands = {};
