@@ -231,7 +231,8 @@ renderer.setAnimationLoop(() => {
       tmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
       const yaw = Math.atan2(-tmp.x, -tmp.z);
       const rel = h => r3(h.position.clone().sub(camera.position).applyAxisAngle(Y, -yaw));
-      ws.send(JSON.stringify({ t: 'in', y: +yaw.toFixed(3), L: rel(hands.left), R: rel(hands.right) }));
+      const eu = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+      ws.send(JSON.stringify({ t: 'in', y: +yaw.toFixed(3), p: +eu.x.toFixed(3), r: +eu.z.toFixed(3), L: rel(hands.left), R: rel(hands.right) }));
     }
   } else {
     camera.position.copy(target); camera.rotation.set(dpitch, dyaw, 0, 'YXZ');
