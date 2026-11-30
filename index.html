@@ -7,13 +7,14 @@ html,body{margin:0;height:100%;background:#87b7e6;font-family:system-ui,sans-ser
 canvas{position:fixed;inset:0;z-index:0;touch-action:none}
 #gate input{font-size:22px;padding:10px 14px;border-radius:10px;border:0;width:260px;text-align:center}
 #gate button{font-size:20px;padding:10px 26px;border-radius:10px;border:0;background:#0d69ac;color:#fff}
+#kb{max-width:420px;text-align:center}#kb button{font-size:18px;padding:8px 0;width:36px;margin:2px;border-radius:8px}
 #st{position:fixed;left:8px;top:8px;color:#fff;font-size:13px;text-shadow:0 0 3px #000;z-index:4}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head><body>
 <div id="gate"><h2>Fennec VR</h2>
 <input id="sess" type="text" inputmode="text" maxlength="40" spellcheck="false" placeholder="session text" autocomplete="off" autocapitalize="off" autocorrect="off" style="-webkit-user-select:text;user-select:text;-webkit-appearance:none">
-<button id="go">Join</button><div id="msg" style="opacity:.7;font-size:14px"></div></div>
+<div id="kb"></div><button id="go">Join</button><div id="msg" style="opacity:.7;font-size:14px"></div></div>
 <div id="st"></div>
 <script type="module">
 import * as THREE from 'three';
@@ -195,7 +196,10 @@ function join() {
   const b = VRButton.createButton(renderer); document.body.appendChild(b);
 }
 $('go').onclick = join; $('sess').onkeydown = e => e.key === 'Enter' && join();
-const q = new URLSearchParams(location.search).get('s'); if (q) { $('sess').value = q; join(); } // open /?s=yourcode to skip typing
+// tap keyboard in case the device keyboard won't open
+'1234567890abcdefghijklmnopqrstuvwxyz-_'.split('').forEach(c => { const b = document.createElement('button'); b.textContent = c; b.onclick = () => { if ($('sess').value.length < 40) $('sess').value += c; }; $('kb').appendChild(b); });
+{ const b = document.createElement('button'); b.textContent = '⌫'; b.onclick = () => { $('sess').value = $('sess').value.slice(0, -1); }; $('kb').appendChild(b); }
+const q = new URLSearchParams(location.search).get('s') || (location.pathname.match(/^\/([A-Za-z0-9_-]{3,40})$/) || [])[1]; if (q) { $('sess').value = q; join(); } // open /?s=yourcode to skip typing
 
 // ---------- controllers ----------
 const hands = {};
